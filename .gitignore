@@ -1,0 +1,48 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+# Root outputs
+dist/
+
+# Dependencies
+node_modules/
+mobile-app/node_modules/
+relay-server/node_modules/
+
+# Expo / Metro / local dev
+.expo/
+mobile-app/.expo/
+.expo-shared/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Native build outputs
+mobile-app/android/.gradle/
+mobile-app/android/build/
+mobile-app/android/app/build/
+mobile-app/android/local.properties
+mobile-app/android/app/debug.keystore
+
+# Relay runtime files
+relay-server/relay.log
+relay-server/relay-error.log
+relay-server/relay.pid
+
+# Environment / secrets
+.env
+.env.*
+*.keystore
+*.jks
+*.p12
+*.mobileprovision
+google-services.json
+GoogleService-Info.plist
+
+# EAS / credentials
+credentials.json
+mobile-app/credentials.json
+
