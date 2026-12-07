@@ -5,10 +5,16 @@ function formatDisplay(date) {
   const minutes = String(date.getMinutes()).padStart(2, '0');
   const days = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
   const months = ['JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'MAY', 'JUNE', 'JULY', 'AUGUST', 'SEPTEMBER', 'OCTOBER', 'NOVEMBER', 'DECEMBER'];
+  const dayLabel = days[date.getDay()];
+  const monthLabel = months[date.getMonth()];
+  const dateNumber = String(date.getDate());
 
   return {
     time: `${hours}:${minutes}`,
-    date: `${days[date.getDay()]}, ${date.getDate()} ${months[date.getMonth()]}`,
+    dayLabel,
+    monthLabel,
+    dateNumber,
+    date: `${dayLabel}, ${dateNumber} ${monthLabel}`,
   };
 }
 

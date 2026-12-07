@@ -3,8 +3,14 @@
   "version": "1.0.0",
   "description": "Relay server between Spicetify and phone",
   "main": "relay-server.js",
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
-    "start": "node relay-server.js"
+    "start": "node relay-server.js",
+    "lint": "node ./scripts/check-syntax.cjs",
+    "test": "node --test ./test/*.test.cjs",
+    "check": "npm run lint && npm run test"
   },
   "dependencies": {
     "qrcode-terminal": "^0.12.0",

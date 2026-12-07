@@ -1,38 +1,95 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
-import { PROGRESS_TICK_MS } from '../config';
-import { MOCK_TRACK } from '../mockData';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import {
+  CLOSE_CODES,
+  CONNECTION_STATES,
+  PROGRESS_TICK_MS,
+  RECONNECT_BASE_DELAY_MS,
+  RECONNECT_MAX_DELAY_MS,
+  STATUS_CODES,
+} from '../config';
 
-const RECONNECT_DELAY = 3000;
-const MAX_RECONNECTS = 20;
+function getReconnectDelay(attempt) {
+  return Math.min(RECONNECT_BASE_DELAY_MS * (2 ** attempt), RECONNECT_MAX_DELAY_MS);
+}
+
+function hasTrackIdentity(data) {
+  return Boolean(
+    data?.trackId ||
+    data?.title ||
+    data?.artist ||
+    data?.albumArt
+  );
+}
 
 export function useSpicetifyBridge(wsUrl) {
-  const [track, setTrack] = useState(MOCK_TRACK);
-  const [connected, setConnected] = useState(false);
+  const [track, setTrack] = useState(null);
+  const [relayConnected, setRelayConnected] = useState(false);
+  const [spotifyConnected, setSpotifyConnected] = useState(false);
   const [artKey, setArtKey] = useState(0);
+  const [feedbackEvent, setFeedbackEvent] = useState(null);
+  const [lastStatusCode, setLastStatusCode] = useState(null);
+  const [authRejected, setAuthRejected] = useState(false);
 
   const ws = useRef(null);
-  const reconnects = useRef(0);
+  const reconnectTimer = useRef(null);
+  const reconnectAttempt = useRef(0);
   const unmounted = useRef(false);
   const progressTimer = useRef(null);
-  const trackRef = useRef(MOCK_TRACK);
+  const trackRef = useRef(null);
+  const feedbackId = useRef(0);
+  const connectRef = useRef(() => {});
 
   useEffect(() => {
     trackRef.current = track;
   }, [track]);
 
-  const startTick = useCallback((progress, duration, playing) => {
+  const emitFeedback = useCallback((label, code = null) => {
+    if (!label) return;
+
+    feedbackId.current += 1;
+    setFeedbackEvent({
+      id: feedbackId.current,
+      label,
+      code,
+    });
+  }, []);
+
+  const clearProgressTimer = useCallback(() => {
     clearInterval(progressTimer.current);
+    progressTimer.current = null;
+  }, []);
+
+  const startTick = useCallback((progress, duration, playing) => {
+    clearProgressTimer();
     if (!playing || !duration) return;
 
     let current = progress;
     progressTimer.current = setInterval(() => {
       current = Math.min(current + 1, duration);
-      setTrack((currentTrack) => ({ ...currentTrack, progress: current }));
+      setTrack((currentTrack) => {
+        if (!currentTrack) return currentTrack;
+        return { ...currentTrack, progress: current };
+      });
     }, PROGRESS_TICK_MS);
-  }, []);
+  }, [clearProgressTimer]);
+
+  const resetTrackState = useCallback(() => {
+    clearProgressTimer();
+    setTrack(null);
+    setSpotifyConnected(false);
+  }, [clearProgressTimer]);
 
   const applyTrack = useCallback((data) => {
     if (!data) return;
+
+    setSpotifyConnected(true);
+    setLastStatusCode(STATUS_CODES.RELAY_CONNECTED);
+
+    if (!hasTrackIdentity(data)) {
+      clearProgressTimer();
+      setTrack(null);
+      return;
+    }
 
     const previousTrack = trackRef.current;
     const newTrack = {
@@ -59,65 +116,141 @@ export function useSpicetifyBridge(wsUrl) {
     }
 
     startTick(newTrack.progress, newTrack.duration, newTrack.isPlaying);
-  }, [startTick]);
+  }, [clearProgressTimer, startTick]);
+
+  const handleStatus = useCallback((data) => {
+    const code = data?.code;
+    if (!code) return;
+
+    setLastStatusCode(code);
+
+    if (code === STATUS_CODES.SPOTIFY_DISCONNECTED) {
+      resetTrackState();
+      return;
+    }
+
+    if (code === STATUS_CODES.SPOTIFY_OFFLINE) {
+      emitFeedback('SPOTIFY OFFLINE', code);
+      return;
+    }
+
+    if (code === STATUS_CODES.VOLUME_CHANGED) {
+      emitFeedback(data?.label ?? (data?.direction === 'down' ? 'VOL-' : 'VOL+'), code);
+      return;
+    }
+
+    if (code === STATUS_CODES.VOLUME_LIMIT) {
+      emitFeedback(data?.label ?? (data?.boundary === 'min' ? 'MIN VOL' : 'MAX VOL'), code);
+    }
+  }, [emitFeedback, resetTrackState]);
+
+  const scheduleReconnect = useCallback(() => {
+    if (!wsUrl || unmounted.current || authRejected) return;
+
+    clearTimeout(reconnectTimer.current);
+    const delay = getReconnectDelay(reconnectAttempt.current);
+    reconnectAttempt.current += 1;
+    setLastStatusCode(STATUS_CODES.RELAY_RECONNECTING);
+
+    reconnectTimer.current = setTimeout(() => {
+      if (unmounted.current) return;
+      connectRef.current();
+    }, delay);
+  }, [authRejected, wsUrl]);
 
   const connect = useCallback(() => {
     if (!wsUrl || unmounted.current) return;
-    if (ws.current?.readyState === WebSocket.OPEN) return;
+    if (
+      ws.current?.readyState === WebSocket.OPEN ||
+      ws.current?.readyState === WebSocket.CONNECTING
+    ) {
+      return;
+    }
 
     try {
       const socket = new WebSocket(wsUrl);
 
       socket.onopen = () => {
         if (unmounted.current || ws.current !== socket) return;
-        setConnected(true);
-        reconnects.current = 0;
-        console.log('Spicetify bridge connected');
+        clearTimeout(reconnectTimer.current);
+        reconnectAttempt.current = 0;
+        setAuthRejected(false);
+        setRelayConnected(true);
+        setLastStatusCode(STATUS_CODES.RELAY_CONNECTED);
+        console.log('Relay connected');
       };
 
       socket.onmessage = (event) => {
         if (unmounted.current || ws.current !== socket) return;
+
         try {
           const msg = JSON.parse(event.data);
 
           if (msg.type === 'nowPlaying') {
             applyTrack(msg.data);
-          } else if (msg.type === 'progress') {
-            const progress = msg.data?.progress ?? 0;
-            setTrack((currentTrack) => ({ ...currentTrack, progress }));
-            const current = trackRef.current;
-            startTick(progress, current.duration, current.isPlaying);
+            return;
           }
-        } catch (err) {
-          console.warn('WS parse error:', err);
+
+          if (msg.type === 'progress') {
+            const progress = msg.data?.progress ?? 0;
+            setTrack((currentTrack) => {
+              if (!currentTrack) return currentTrack;
+              return { ...currentTrack, progress };
+            });
+            const current = trackRef.current;
+            if (current) {
+              startTick(progress, current.duration, current.isPlaying);
+            }
+            return;
+          }
+
+          if (msg.type === 'status') {
+            handleStatus(msg.data);
+          }
+        } catch (error) {
+          console.warn(`WS parse error for ${wsUrl}:`, error);
         }
       };
 
-      socket.onerror = () => {};
+      socket.onerror = (error) => {
+        console.warn(`WS error for ${wsUrl}:`, error?.message ?? error);
+      };
 
-      socket.onclose = () => {
+      socket.onclose = (event) => {
         if (unmounted.current || ws.current !== socket) return;
-        setConnected(false);
-        clearInterval(progressTimer.current);
         ws.current = null;
+        setRelayConnected(false);
+        resetTrackState();
 
-        reconnects.current += 1;
-        if (reconnects.current <= MAX_RECONNECTS) {
-          setTimeout(connect, RECONNECT_DELAY);
+        if (event.code === CLOSE_CODES.UNAUTHORIZED) {
+          setAuthRejected(true);
+          emitFeedback('PAIR AGAIN');
+          return;
         }
+
+        scheduleReconnect();
       };
 
       ws.current = socket;
-    } catch (err) {
-      console.warn('WS init error:', err);
-      setTimeout(connect, RECONNECT_DELAY);
+    } catch (error) {
+      console.warn(`WS init error for ${wsUrl}:`, error);
+      setRelayConnected(false);
+      resetTrackState();
+      scheduleReconnect();
     }
-  }, [applyTrack, startTick, wsUrl]);
+  }, [applyTrack, handleStatus, resetTrackState, scheduleReconnect, startTick, wsUrl]);
+
+  useEffect(() => {
+    connectRef.current = connect;
+  }, [connect]);
 
   useEffect(() => {
     unmounted.current = false;
-    reconnects.current = 0;
-    clearInterval(progressTimer.current);
+    reconnectAttempt.current = 0;
+    clearTimeout(reconnectTimer.current);
+    clearProgressTimer();
+    setAuthRejected(false);
+
     const previousSocket = ws.current;
     ws.current = null;
     previousSocket?.close();
@@ -125,18 +258,23 @@ export function useSpicetifyBridge(wsUrl) {
     if (wsUrl) {
       connect();
     } else {
-      setConnected(false);
-      setTrack(MOCK_TRACK);
+      setRelayConnected(false);
+      setSpotifyConnected(false);
+      setTrack(null);
+      setLastStatusCode(null);
+      setAuthRejected(false);
     }
 
     return () => {
       unmounted.current = true;
-      clearInterval(progressTimer.current);
+      clearTimeout(reconnectTimer.current);
+      clearProgressTimer();
+
       const activeSocket = ws.current;
       ws.current = null;
       activeSocket?.close();
     };
-  }, [connect, wsUrl]);
+  }, [clearProgressTimer, connect, wsUrl]);
 
   const sendCommand = useCallback((action) => {
     if (ws.current?.readyState === WebSocket.OPEN) {
@@ -144,5 +282,23 @@ export function useSpicetifyBridge(wsUrl) {
     }
   }, []);
 
-  return { track, connected, artKey, sendCommand };
+  const connectionState = useMemo(() => {
+    if (!wsUrl) return CONNECTION_STATES.SETUP;
+    if (authRejected) return CONNECTION_STATES.AUTH;
+    if (!relayConnected) return CONNECTION_STATES.RETRYING;
+    if (!spotifyConnected) return CONNECTION_STATES.WAITING;
+    return CONNECTION_STATES.LIVE;
+  }, [authRejected, relayConnected, spotifyConnected, wsUrl]);
+
+  return {
+    track,
+    relayConnected,
+    spotifyConnected,
+    artKey,
+    feedbackEvent,
+    lastStatusCode,
+    connectionState,
+    authRejected,
+    sendCommand,
+  };
 }

@@ -1,29 +1,59 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { WS_PORT } from './config';
+import relayConfigCore from './relayConfigCore';
 
-const STORAGE_KEY = 'ambient-display.relay-host';
-export const WS_PORT = 8085;
+const STORAGE_KEY = 'ambient-display.relay-config';
+const {
+  buildHealthUrl: buildHealthUrlCore,
+  buildRelayUrl: buildRelayUrlCore,
+  normalizeRelayConfig,
+  normalizeRelayHost,
+  normalizeRelayToken,
+} = relayConfigCore;
 
-export function normalizeRelayHost(value) {
-  return String(value ?? '')
-    .trim()
-    .replace(/^wss?:\/\//i, '')
-    .replace(/\/.*$/, '')
-    .replace(/:\d+$/, '');
+export {
+  normalizeRelayConfig,
+  normalizeRelayHost,
+  normalizeRelayToken,
+};
+
+export function buildRelayUrl(host, token) {
+  return buildRelayUrlCore(host, token, WS_PORT);
 }
 
-export function buildRelayUrl(host) {
-  const normalizedHost = normalizeRelayHost(host);
-  return normalizedHost ? `ws://${normalizedHost}:${WS_PORT}/phone` : null;
+export function buildHealthUrl(host) {
+  return buildHealthUrlCore(host, WS_PORT);
 }
 
-export async function readRelayHost() {
-  const storedHost = await AsyncStorage.getItem(STORAGE_KEY);
-  return normalizeRelayHost(storedHost);
+export async function readRelayConfig() {
+  try {
+    const storedValue = await AsyncStorage.getItem(STORAGE_KEY);
+    if (!storedValue) {
+      return { host: '', token: '' };
+    }
+
+    try {
+      return normalizeRelayConfig(JSON.parse(storedValue));
+    } catch {
+      return normalizeRelayConfig(storedValue);
+    }
+  } catch (error) {
+    console.warn('Failed to read relay config from storage:', error);
+    return { host: '', token: '' };
+  }
 }
 
-export async function writeRelayHost(host) {
-  const normalizedHost = normalizeRelayHost(host);
-  if (!normalizedHost) return '';
-  await AsyncStorage.setItem(STORAGE_KEY, normalizedHost);
-  return normalizedHost;
+export async function writeRelayConfig(config) {
+  const normalized = normalizeRelayConfig(config);
+  if (!normalized.host || !normalized.token) {
+    return { host: '', token: '' };
+  }
+
+  try {
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
+    return normalized;
+  } catch (error) {
+    console.warn('Failed to save relay config:', error);
+    return { host: '', token: '' };
+  }
 }

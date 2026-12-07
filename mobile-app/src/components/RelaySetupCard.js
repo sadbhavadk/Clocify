@@ -6,24 +6,41 @@ import {
   Pressable,
   StyleSheet,
   ActivityIndicator,
+  ScrollView,
 } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 
-import { normalizeRelayHost } from '../relayConfig';
+import {
+  buildHealthUrl,
+  normalizeRelayConfig,
+  normalizeRelayHost,
+  normalizeRelayToken,
+} from '../relayConfig';
 
-function parseQrHost(data) {
+function parseQrConfig(data) {
   const raw = String(data ?? '').trim();
-  if (!raw) return '';
+  if (!raw) return { host: '', token: '' };
 
-  const ambientMatch = raw.match(/host=([^&]+)/i);
-  if (ambientMatch?.[1]) {
-    return normalizeRelayHost(decodeURIComponent(ambientMatch[1]));
-  }
+  const hostMatch = raw.match(/host=([^&]+)/i);
+  const tokenMatch = raw.match(/token=([^&]+)/i);
 
-  return normalizeRelayHost(raw);
+  return normalizeRelayConfig({
+    host: hostMatch?.[1] ? decodeURIComponent(hostMatch[1]) : raw,
+    token: tokenMatch?.[1] ? decodeURIComponent(tokenMatch[1]) : '',
+  });
 }
 
-export function RelaySetupCard({ value, onChangeValue, onSave, onClose, currentHost }) {
+export function RelaySetupCard({
+  hostValue,
+  tokenValue,
+  onChangeHost,
+  onChangeToken,
+  onSave,
+  onClose,
+  currentHost,
+  currentToken,
+  authRejected,
+}) {
   const [mode, setMode] = useState('manual');
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -31,7 +48,8 @@ export function RelaySetupCard({ value, onChangeValue, onSave, onClose, currentH
   const [scannerReady, setScannerReady] = useState(true);
   const [permission, requestPermission] = useCameraPermissions();
 
-  const scannedLabel = useMemo(() => normalizeRelayHost(value), [value]);
+  const scannedHostLabel = useMemo(() => normalizeRelayHost(hostValue), [hostValue]);
+  const scannedTokenLabel = useMemo(() => normalizeRelayToken(tokenValue), [tokenValue]);
 
   useEffect(() => {
     if (mode === 'scan') {
@@ -39,19 +57,29 @@ export function RelaySetupCard({ value, onChangeValue, onSave, onClose, currentH
     }
   }, [mode]);
 
-  const handleSubmit = useCallback(async (nextHost) => {
-    const normalizedHost = normalizeRelayHost(nextHost);
-    if (!normalizedHost) return;
+  useEffect(() => {
+    if (authRejected) {
+      setMode('scan');
+    }
+  }, [authRejected]);
+
+  const handleSubmit = useCallback(async (nextConfig) => {
+    const normalizedConfig = normalizeRelayConfig(nextConfig);
+    if (!normalizedConfig.host || !normalizedConfig.token) return;
+
     setSaving(true);
-    const saved = await onSave(normalizedHost);
+    const saved = await onSave(normalizedConfig);
     setSaving(false);
+
     if (saved) {
       setMode('manual');
     }
   }, [onSave]);
 
   const handleTestRelay = useCallback(async () => {
-    const normalizedHost = normalizeRelayHost(value);
+    const normalizedHost = normalizeRelayHost(hostValue);
+    const normalizedToken = normalizeRelayToken(tokenValue);
+
     if (!normalizedHost) {
       setTestMessage('Enter a relay host first.');
       return;
@@ -61,13 +89,17 @@ export function RelaySetupCard({ value, onChangeValue, onSave, onClose, currentH
     setTestMessage('');
 
     try {
-      const response = await fetch(`http://${normalizedHost}:8085/health`);
+      const response = await fetch(buildHealthUrl(normalizedHost));
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}`);
       }
       const payload = await response.json();
       if (payload?.ok) {
-        setTestMessage(`Relay reachable at ${normalizedHost}:8085`);
+        setTestMessage(
+          normalizedToken
+            ? `Relay reachable at ${normalizedHost}:8085`
+            : 'Relay reachable. Add the pairing token before saving.'
+        );
       } else {
         setTestMessage('Relay responded, but health check was not OK.');
       }
@@ -76,119 +108,148 @@ export function RelaySetupCard({ value, onChangeValue, onSave, onClose, currentH
     } finally {
       setTesting(false);
     }
-  }, [value]);
+  }, [hostValue, tokenValue]);
 
   const handleQrScanned = useCallback(async ({ data }) => {
     if (!scannerReady) return;
-    const parsedHost = parseQrHost(data);
-    if (!parsedHost) return;
+    const parsedConfig = parseQrConfig(data);
+    if (!parsedConfig.host || !parsedConfig.token) return;
+
     setScannerReady(false);
-    onChangeValue(parsedHost);
-    await handleSubmit(parsedHost);
+    onChangeHost(parsedConfig.host);
+    onChangeToken(parsedConfig.token);
+    await handleSubmit(parsedConfig);
     setTimeout(() => setScannerReady(true), 1200);
-  }, [handleSubmit, onChangeValue, scannerReady]);
+  }, [handleSubmit, onChangeHost, onChangeToken, scannerReady]);
+
+  const currentTokenPreview = currentToken
+    ? `${currentToken.slice(0, 4)}...${currentToken.slice(-4)}`
+    : 'none';
 
   return (
     <View style={styles.scrim}>
-      <View style={styles.card}>
-        <Text style={styles.kicker}>Ambient Pairing</Text>
-        <Text style={styles.title}>Keep setup hidden. Bring it up only when you need it.</Text>
-        <Text style={styles.body}>
-          Long-press the top-right status label anytime to reopen pairing.
-        </Text>
-
-        <View style={styles.modeRow}>
-          <Pressable
-            style={[styles.modeChip, mode === 'manual' && styles.modeChipActive]}
-            onPress={() => setMode('manual')}
-          >
-            <Text style={[styles.modeChipLabel, mode === 'manual' && styles.modeChipLabelActive]}>
-              Manual
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View style={styles.card}>
+          <Text style={styles.kicker}>Ambient Pairing</Text>
+          <Text style={styles.title}>Pair again any time to replace the current Spotify session.</Text>
+          <Text style={styles.body}>
+            Long-press the top-right status label any time to reopen pairing or reconnect the relay host.
+          </Text>
+          {authRejected ? (
+            <Text style={styles.warning}>
+              Saved pairing token was rejected by the relay. Scan the QR again or enter the latest token manually.
             </Text>
-          </Pressable>
-          <Pressable
-            style={[styles.modeChip, mode === 'scan' && styles.modeChipActive]}
-            onPress={() => setMode('scan')}
-          >
-            <Text style={[styles.modeChipLabel, mode === 'scan' && styles.modeChipLabelActive]}>
-              Scan QR
-            </Text>
-          </Pressable>
-        </View>
-
-        {mode === 'manual' ? (
-          <View>
-            <TextInput
-              value={value}
-              onChangeText={onChangeValue}
-              placeholder="192.168.1.2"
-              placeholderTextColor="rgba(255,255,255,0.28)"
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="numbers-and-punctuation"
-              style={styles.input}
-            />
-            <Text style={styles.hint}>Enter the laptop Wi-Fi IP. Port `8085` and `/phone` are automatic.</Text>
-            <View style={styles.testRow}>
-              <Pressable
-                style={[styles.button, styles.secondaryButton, testing && styles.disabledButton]}
-                onPress={handleTestRelay}
-                disabled={testing}
-              >
-                <Text style={styles.secondaryButtonText}>{testing ? 'Testing...' : 'Test relay'}</Text>
-              </Pressable>
-              {testMessage ? <Text style={styles.testMessage}>{testMessage}</Text> : null}
-            </View>
-          </View>
-        ) : (
-          <View style={styles.scannerWrap}>
-            {!permission?.granted ? (
-              <View style={styles.permissionPanel}>
-                <Text style={styles.permissionText}>
-                  Camera access lets the phone scan the pairing QR printed by the relay.
-                </Text>
-                <Pressable style={styles.primaryButton} onPress={requestPermission}>
-                  <Text style={styles.primaryButtonText}>Allow camera</Text>
-                </Pressable>
-              </View>
-            ) : (
-              <View style={styles.cameraFrame}>
-                <CameraView
-                  style={styles.camera}
-                  facing="back"
-                  barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-                  onBarcodeScanned={scannerReady ? handleQrScanned : undefined}
-                />
-                <View style={styles.scanMask}>
-                  <View style={styles.scanBox} />
-                </View>
-              </View>
-            )}
-            <Text style={styles.hint}>
-              Scan the QR printed by `relay-server.js`. Current: {scannedLabel || currentHost || 'none'}
-            </Text>
-          </View>
-        )}
-
-        <View style={styles.actions}>
-          {onClose ? (
-            <Pressable style={[styles.button, styles.secondaryButton]} onPress={onClose}>
-              <Text style={styles.secondaryButtonText}>Close</Text>
-            </Pressable>
           ) : null}
-          <Pressable
-            style={[styles.button, styles.primaryButton, saving && styles.disabledButton]}
-            onPress={() => handleSubmit(value)}
-            disabled={saving}
-          >
-            {saving ? (
-              <ActivityIndicator size="small" color="#111111" />
-            ) : (
-              <Text style={styles.primaryButtonText}>Save relay</Text>
-            )}
-          </Pressable>
+
+          <View style={styles.modeRow}>
+            <Pressable
+              style={[styles.modeChip, mode === 'manual' && styles.modeChipActive]}
+              onPress={() => setMode('manual')}
+            >
+              <Text style={[styles.modeChipLabel, mode === 'manual' && styles.modeChipLabelActive]}>
+                Manual
+              </Text>
+            </Pressable>
+            <Pressable
+              style={[styles.modeChip, mode === 'scan' && styles.modeChipActive]}
+              onPress={() => setMode('scan')}
+            >
+              <Text style={[styles.modeChipLabel, mode === 'scan' && styles.modeChipLabelActive]}>
+                Scan QR
+              </Text>
+            </Pressable>
+          </View>
+
+          {mode === 'manual' ? (
+            <View>
+              <Text style={styles.fieldLabel}>Relay host</Text>
+              <TextInput
+                value={hostValue}
+                onChangeText={onChangeHost}
+                placeholder="192.168.1.2"
+                placeholderTextColor="rgba(255,255,255,0.28)"
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="numbers-and-punctuation"
+                style={styles.input}
+              />
+              <Text style={styles.fieldLabel}>Pairing token</Text>
+              <TextInput
+                value={tokenValue}
+                onChangeText={onChangeToken}
+                placeholder="Pairing token"
+                placeholderTextColor="rgba(255,255,255,0.28)"
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={[styles.input, styles.secondaryInput]}
+              />
+              <Text style={styles.hint}>Enter the laptop Wi-Fi IP and the pairing token from the latest relay QR. Port `8085` and `/phone` are automatic.</Text>
+              <View style={styles.testRow}>
+                <Pressable
+                  style={[styles.button, styles.secondaryButton, testing && styles.disabledButton]}
+                  onPress={handleTestRelay}
+                  disabled={testing}
+                >
+                  <Text style={styles.secondaryButtonText}>{testing ? 'Testing...' : 'Test relay'}</Text>
+                </Pressable>
+                {testMessage ? <Text style={styles.testMessage}>{testMessage}</Text> : null}
+              </View>
+            </View>
+          ) : (
+            <View style={styles.scannerWrap}>
+              {!permission?.granted ? (
+                <View style={styles.permissionPanel}>
+                  <Text style={styles.permissionText}>
+                    Camera access lets the phone scan the pairing QR printed by the relay.
+                  </Text>
+                  <Pressable style={styles.primaryButton} onPress={requestPermission}>
+                    <Text style={styles.primaryButtonText}>Allow camera</Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <View style={styles.cameraFrame}>
+                  <CameraView
+                    style={styles.camera}
+                    facing="back"
+                    barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+                    onBarcodeScanned={scannerReady ? handleQrScanned : undefined}
+                  />
+                  <View style={styles.scanMask}>
+                    <View style={styles.scanBox} />
+                  </View>
+                </View>
+              )}
+              <Text style={styles.hint}>
+                Scan the QR printed by `relay-server.js`. Scanning again replaces the current Spotify session. Current host: {scannedHostLabel || currentHost || 'none'}  Current token: {scannedTokenLabel ? `${scannedTokenLabel.slice(0, 4)}...${scannedTokenLabel.slice(-4)}` : currentTokenPreview}
+              </Text>
+            </View>
+          )}
+
+          <View style={styles.actions}>
+            {onClose ? (
+              <Pressable style={[styles.button, styles.secondaryButton]} onPress={onClose}>
+                <Text style={styles.secondaryButtonText}>Close</Text>
+              </Pressable>
+            ) : null}
+            <Pressable
+              style={[styles.button, styles.primaryButton, saving && styles.disabledButton]}
+              onPress={() => handleSubmit({ host: hostValue, token: tokenValue })}
+              disabled={saving}
+            >
+              {saving ? (
+                <ActivityIndicator size="small" color="#111111" />
+              ) : (
+                <Text style={styles.primaryButtonText}>{currentHost && currentToken ? 'Pair again' : 'Save relay'}</Text>
+              )}
+            </Pressable>
+          </View>
         </View>
-      </View>
+      </ScrollView>
     </View>
   );
 }
@@ -197,10 +258,17 @@ const styles = StyleSheet.create({
   scrim: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'rgba(4,4,4,0.84)',
-    alignItems: 'center',
-    justifyContent: 'center',
     zIndex: 30,
+  },
+  scrollView: {
+    flex: 1,
+  },
+  scrollContent: {
+    flexGrow: 1,
     paddingHorizontal: 18,
+    paddingVertical: 24,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   card: {
     width: '100%',
@@ -230,6 +298,12 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     color: 'rgba(245,239,232,0.62)',
   },
+  warning: {
+    marginTop: 10,
+    color: '#f0c28f',
+    fontSize: 12,
+    lineHeight: 17,
+  },
   modeRow: {
     marginTop: 18,
     flexDirection: 'row',
@@ -257,7 +331,6 @@ const styles = StyleSheet.create({
     color: '#f5efe8',
   },
   input: {
-    marginTop: 18,
     borderRadius: 18,
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.12)',
@@ -267,6 +340,17 @@ const styles = StyleSheet.create({
     fontFamily: 'monospace',
     fontSize: 18,
     color: '#ffffff',
+  },
+  secondaryInput: {
+    fontSize: 16,
+  },
+  fieldLabel: {
+    marginTop: 18,
+    marginBottom: 8,
+    fontFamily: 'monospace',
+    fontSize: 10,
+    color: 'rgba(255,255,255,0.52)',
+    letterSpacing: 0.8,
   },
   scannerWrap: {
     marginTop: 18,

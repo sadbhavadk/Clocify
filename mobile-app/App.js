@@ -15,7 +15,7 @@ import { MusicPanel } from './src/components/MusicPanel';
 import { RelaySetupCard } from './src/components/RelaySetupCard';
 import { DynamicBackground, GestureFeedback, ConnectionDot } from './src/components/Overlays';
 import { useSpicetifyBridge } from './src/hooks/useSpicetifyBridge';
-import { buildRelayUrl, readRelayHost, writeRelayHost } from './src/relayConfig';
+import { buildRelayUrl, readRelayConfig, writeRelayConfig } from './src/relayConfig';
 
 export default function App() {
   useKeepAwake();
@@ -29,7 +29,9 @@ export default function App() {
 
   const [configReady, setConfigReady] = useState(false);
   const [relayHost, setRelayHost] = useState('');
+  const [relayToken, setRelayToken] = useState('');
   const [draftHost, setDraftHost] = useState('');
+  const [draftToken, setDraftToken] = useState('');
   const [editingRelay, setEditingRelay] = useState(false);
   const [feedbackLabel, setFeedbackLabel] = useState('');
   const [feedbackKey, setFeedbackKey] = useState(0);
@@ -38,10 +40,12 @@ export default function App() {
     let active = true;
 
     async function loadRelayHost() {
-      const savedHost = await readRelayHost();
+      const savedConfig = await readRelayConfig();
       if (!active) return;
-      setRelayHost(savedHost);
-      setDraftHost(savedHost);
+      setRelayHost(savedConfig.host);
+      setRelayToken(savedConfig.token);
+      setDraftHost(savedConfig.host);
+      setDraftToken(savedConfig.token);
       setConfigReady(true);
     }
 
@@ -52,24 +56,41 @@ export default function App() {
     };
   }, []);
 
-  const wsUrl = buildRelayUrl(relayHost);
-  const { track, connected, artKey, sendCommand } = useSpicetifyBridge(wsUrl);
+  const wsUrl = buildRelayUrl(relayHost, relayToken);
+  const {
+    track,
+    relayConnected,
+    spotifyConnected,
+    artKey,
+    feedbackEvent,
+    connectionState,
+    authRejected,
+    sendCommand,
+  } = useSpicetifyBridge(wsUrl);
 
   const handleFeedback = useCallback((label) => {
     setFeedbackLabel(label);
     setFeedbackKey((currentKey) => currentKey + 1);
   }, []);
 
+  useEffect(() => {
+    if (!feedbackEvent?.id) return;
+    handleFeedback(feedbackEvent.label);
+  }, [feedbackEvent, handleFeedback]);
+
   const openSetup = useCallback(() => {
     setDraftHost(relayHost);
+    setDraftToken(relayToken);
     setEditingRelay(true);
-  }, [relayHost]);
+  }, [relayHost, relayToken]);
 
-  const handleSaveRelay = useCallback(async (nextHost) => {
-    const savedHost = await writeRelayHost(nextHost);
-    if (!savedHost) return false;
-    setRelayHost(savedHost);
-    setDraftHost(savedHost);
+  const handleSaveRelay = useCallback(async ({ host, token }) => {
+    const savedConfig = await writeRelayConfig({ host, token });
+    if (!savedConfig.host || !savedConfig.token) return false;
+    setRelayHost(savedConfig.host);
+    setRelayToken(savedConfig.token);
+    setDraftHost(savedConfig.host);
+    setDraftToken(savedConfig.token);
     setEditingRelay(false);
     return true;
   }, []);
@@ -78,7 +99,7 @@ export default function App() {
     return (
       <View style={styles.loadingScreen}>
         <StatusBar hidden />
-        <Text style={styles.loadingTitle}>Ambient Display</Text>
+        <Text style={styles.loadingTitle}>Clocify</Text>
         <Text style={styles.loadingText}>Loading standby view...</Text>
       </View>
     );
@@ -97,6 +118,9 @@ export default function App() {
               <MusicPanel
                 track={track}
                 artKey={artKey}
+                relayConnected={relayConnected}
+                spotifyConnected={spotifyConnected}
+                authRejected={authRejected}
                 onCommand={sendCommand}
                 onFeedback={handleFeedback}
               />
@@ -107,15 +131,19 @@ export default function App() {
           <View style={styles.homeBar} />
           <GestureFeedback key={feedbackKey} label={feedbackLabel} />
           <Pressable style={styles.connectionHitArea} onLongPress={openSetup} delayLongPress={500}>
-            <ConnectionDot connected={connected} configured={Boolean(relayHost)} />
+            <ConnectionDot state={connectionState} configured={Boolean(relayHost && relayToken)} />
           </Pressable>
-          {(!relayHost || editingRelay) && (
+          {(!relayHost || !relayToken || editingRelay || authRejected) && (
             <RelaySetupCard
-              value={draftHost}
-              onChangeValue={setDraftHost}
+              hostValue={draftHost}
+              tokenValue={draftToken}
+              onChangeHost={setDraftHost}
+              onChangeToken={setDraftToken}
               onSave={handleSaveRelay}
-              onClose={relayHost ? () => setEditingRelay(false) : null}
+              onClose={relayHost && relayToken ? () => setEditingRelay(false) : null}
               currentHost={relayHost}
+              currentToken={relayToken}
+              authRejected={authRejected}
             />
           )}
         </DynamicBackground>
@@ -139,36 +167,36 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
   },
   clockPanelWrap: {
-    flex: 1.26,
+    flex: 1.24,
   },
   musicPanelWrap: {
-    flex: 0.88,
+    flex: 0.9,
   },
   centerDivider: {
     position: 'absolute',
-    top: '14%',
-    bottom: '15%',
-    left: '56.1%',
-    width: 1.1,
-    marginLeft: -0.55,
-    backgroundColor: 'rgba(255,255,255,0.17)',
+    top: '12.5%',
+    bottom: '11.8%',
+    left: '56%',
+    width: 1,
+    marginLeft: -0.5,
+    backgroundColor: 'rgba(255,255,255,0.15)',
   },
   glassLine: {
     position: 'absolute',
-    top: '14%',
-    bottom: '15%',
-    left: '56.1%',
+    top: '12.5%',
+    bottom: '11.8%',
+    left: '56%',
     width: 2,
     marginLeft: -1,
-    backgroundColor: 'rgba(255,255,255,0.025)',
+    backgroundColor: 'rgba(255,255,255,0.02)',
   },
   homeBar: {
     position: 'absolute',
     bottom: 11,
     left: '50%',
-    width: 78,
+    width: 68,
     height: 2.5,
-    marginLeft: -39,
+    marginLeft: -34,
     borderRadius: 999,
     backgroundColor: 'rgba(255,255,255,0.2)',
   },

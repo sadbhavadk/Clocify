@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { View, Text, StyleSheet, Animated } from 'react-native';
+import { CONNECTION_STATES } from '../config';
 
 const FALLBACK_TINT = '#5a1115';
 
@@ -72,104 +73,101 @@ function pickTint(track) {
   return hslToHex(hue, 72, 34);
 }
 
+function shiftTint(hex, hueShift, lightness) {
+  const rgb = hexToRgb(hex);
+  if (!rgb) return FALLBACK_TINT;
+
+  const max = Math.max(rgb.r, rgb.g, rgb.b) / 255;
+  const min = Math.min(rgb.r, rgb.g, rgb.b) / 255;
+  const delta = max - min;
+  let hue = 0;
+
+  if (delta) {
+    if (max === rgb.r / 255) hue = 60 * (((rgb.g - rgb.b) / 255 / delta) % 6);
+    else if (max === rgb.g / 255) hue = 60 * (((rgb.b - rgb.r) / 255 / delta) + 2);
+    else hue = 60 * (((rgb.r - rgb.g) / 255 / delta) + 4);
+  }
+
+  if (hue < 0) hue += 360;
+  const saturation = max === 0 ? 0 : (delta / (1 - Math.abs(2 * ((max + min) / 2) - 1))) * 100;
+  return hslToHex((hue + hueShift + 360) % 360, Math.min(78, saturation || 54), lightness);
+}
+
 export function DynamicBackground({ track, children }) {
   const tint = useMemo(
     () => pickTint(track),
     [track?.accentColor, track?.albumArt, track?.trackId, track?.title, track?.artist]
   );
-  const fade = useRef(new Animated.Value(0.9)).current;
-  const scale = useRef(new Animated.Value(0.96)).current;
-  const artOpacity = useRef(new Animated.Value(track?.albumArt ? 0.18 : 0)).current;
+  const secondaryTint = useMemo(() => shiftTint(tint, 26, 28), [tint]);
+  const tertiaryTint = useMemo(() => shiftTint(tint, -24, 22), [tint]);
+  const glowOpacity = useRef(new Animated.Value(0.76)).current;
+  const glowScale = useRef(new Animated.Value(0.98)).current;
+  const mainArtOpacity = useRef(new Animated.Value(track?.albumArt ? 0.34 : 0)).current;
 
   useEffect(() => {
     Animated.sequence([
-      Animated.timing(fade, { toValue: 0.62, duration: 220, useNativeDriver: true }),
-      Animated.timing(fade, { toValue: 0.92, duration: 420, useNativeDriver: true }),
+      Animated.timing(glowOpacity, { toValue: 0.58, duration: 220, useNativeDriver: true }),
+      Animated.timing(glowOpacity, { toValue: 0.86, duration: 420, useNativeDriver: true }),
     ]).start();
     Animated.sequence([
-      Animated.timing(scale, { toValue: 1.02, duration: 260, useNativeDriver: true }),
-      Animated.timing(scale, { toValue: 0.96, duration: 420, useNativeDriver: true }),
+      Animated.timing(glowScale, { toValue: 1.02, duration: 260, useNativeDriver: true }),
+      Animated.timing(glowScale, { toValue: 0.98, duration: 420, useNativeDriver: true }),
     ]).start();
-  }, [tint, fade, scale]);
+  }, [glowOpacity, glowScale, tint]);
 
   useEffect(() => {
-    Animated.timing(artOpacity, {
-      toValue: track?.albumArt ? 0.18 : 0,
-      duration: 420,
+    Animated.timing(mainArtOpacity, {
+      toValue: track?.albumArt ? 0.34 : 0,
+      duration: 380,
       useNativeDriver: true,
     }).start();
-  }, [artOpacity, track?.albumArt]);
+  }, [mainArtOpacity, track?.albumArt]);
 
   return (
     <View style={styles.root}>
       <View style={styles.base} />
       {track?.albumArt ? (
-        <>
-          <Animated.Image
-            source={{ uri: track.albumArt }}
-            blurRadius={110}
-            resizeMode="cover"
-            style={[
-              styles.coverBloomWide,
-              {
-                opacity: artOpacity,
-                transform: [{ scale }],
-              },
-            ]}
-          />
-          <Animated.Image
-            source={{ uri: track.albumArt }}
-            blurRadius={95}
-            resizeMode="cover"
-            style={[
-              styles.coverBloomRight,
-              {
-                opacity: Animated.multiply(artOpacity, 0.78),
-                transform: [{ scale }],
-              },
-            ]}
-          />
-        </>
+        <Animated.Image
+          source={{ uri: track.albumArt }}
+          resizeMode="cover"
+          blurRadius={120}
+          style={[styles.artGradient, { opacity: mainArtOpacity }]}
+        />
       ) : null}
       <Animated.View
         style={[
-          styles.ambientGlowLeft,
-          { backgroundColor: rgba(tint, 0.18), opacity: fade },
-        ]}
-      />
-      <Animated.View
-        style={[
-          styles.ambientGlowCenter,
+          styles.gradientWash,
           {
-            backgroundColor: rgba(tint, 0.16),
-            opacity: fade,
-            transform: [{ scale }],
+            backgroundColor: rgba(tint, track?.albumArt ? 0.2 : 0.16),
+            opacity: glowOpacity,
+            transform: [{ scale: glowScale }],
           },
         ]}
       />
       <Animated.View
         style={[
-          styles.ambientGlowRight,
+          styles.gradientWashSecondary,
           {
-            backgroundColor: rgba(tint, 0.15),
-            opacity: fade,
-            transform: [{ scale }],
+            backgroundColor: rgba(secondaryTint, track?.albumArt ? 0.16 : 0.2),
+            opacity: glowOpacity,
+            transform: [{ scale: glowScale }],
           },
         ]}
       />
       <Animated.View
         style={[
-          styles.ambientGlowSoft,
+          styles.gradientWashTertiary,
           {
-            backgroundColor: rgba(tint, 0.1),
-            opacity: fade,
+            backgroundColor: rgba(tertiaryTint, track?.albumArt ? 0.14 : 0.18),
+            opacity: glowOpacity,
+            transform: [{ scale: glowScale }],
           },
         ]}
       />
-      <View style={[styles.hotspot, { backgroundColor: rgba(tint, 0.08) }]} />
-      <View style={styles.edgeShade} />
-      <View style={styles.softGlassTop} />
-      <View style={styles.softGlassBottom} />
+      <View style={[styles.globalVeil, { backgroundColor: rgba('#030303', 0.36) }]} />
+      <View style={styles.topShade} />
+      <View style={styles.bottomShade} />
+      <View style={styles.edgeVignette} />
       <View style={styles.content}>{children}</View>
     </View>
   );
@@ -184,82 +182,55 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     backgroundColor: '#010101',
   },
-  coverBloomWide: {
+  artGradient: {
     position: 'absolute',
-    top: '10%',
-    left: '10%',
-    width: '58%',
-    height: '76%',
-    borderRadius: 999,
-  },
-  coverBloomRight: {
-    position: 'absolute',
-    top: '18%',
-    right: '8%',
-    width: '28%',
-    height: '40%',
-    borderRadius: 999,
-  },
-  ambientGlowLeft: {
-    position: 'absolute',
-    top: '23%',
-    left: '7%',
-    width: '42%',
-    height: '50%',
-    borderRadius: 999,
-  },
-  ambientGlowCenter: {
-    position: 'absolute',
-    top: '12%',
-    left: '19%',
-    width: '50%',
-    height: '72%',
-    borderRadius: 999,
-  },
-  ambientGlowRight: {
-    position: 'absolute',
-    top: '22%',
-    right: '7%',
-    width: '31%',
-    height: '44%',
-    borderRadius: 999,
-  },
-  ambientGlowSoft: {
-    position: 'absolute',
-    top: '3%',
-    left: '10%',
-    width: '72%',
-    height: '88%',
-    borderRadius: 999,
-  },
-  hotspot: {
-    position: 'absolute',
-    top: '34%',
-    left: '18%',
-    width: '20%',
-    height: '22%',
-    borderRadius: 999,
-  },
-  edgeShade: {
     ...StyleSheet.absoluteFillObject,
-    borderWidth: 76,
-    borderColor: 'rgba(0,0,0,0.7)',
+    transform: [{ scale: 1.35 }],
   },
-  softGlassTop: {
+  gradientWash: {
+    position: 'absolute',
+    ...StyleSheet.absoluteFillObject,
+    transform: [{ scale: 1.12 }],
+  },
+  gradientWashSecondary: {
+    position: 'absolute',
+    top: '-15%',
+    right: '-20%',
+    width: '95%',
+    height: '125%',
+    borderRadius: 999,
+  },
+  gradientWashTertiary: {
+    position: 'absolute',
+    bottom: '-18%',
+    left: '-24%',
+    width: '96%',
+    height: '112%',
+    borderRadius: 999,
+  },
+  globalVeil: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  topShade: {
     position: 'absolute',
     top: 0,
     left: 0,
     right: 0,
-    height: 44,
-    backgroundColor: 'rgba(255,255,255,0.018)',
+    height: '12%',
+    backgroundColor: 'rgba(0,0,0,0.66)',
   },
-  softGlassBottom: {
+  bottomShade: {
     position: 'absolute',
     left: 0,
     right: 0,
     bottom: 0,
-    height: 56,
-    backgroundColor: 'rgba(0,0,0,0.08)',
+    height: '14%',
+    backgroundColor: 'rgba(0,0,0,0.84)',
+  },
+  edgeVignette: {
+    ...StyleSheet.absoluteFillObject,
+    borderWidth: 64,
+    borderColor: 'rgba(0,0,0,0.5)',
   },
   content: {
     ...StyleSheet.absoluteFillObject,
@@ -307,10 +278,25 @@ const feedback = StyleSheet.create({
   },
 });
 
-export function ConnectionDot({ connected, configured }) {
+export function ConnectionDot({ configured, state }) {
   const opacity = useRef(new Animated.Value(1)).current;
-  const color = connected ? 'rgba(255,255,255,0.55)' : configured ? 'rgba(255,214,143,0.72)' : 'rgba(255,255,255,0.34)';
-  const label = connected ? 'LIVE' : configured ? 'PAIRING' : 'SETUP';
+
+  let color = 'rgba(255,255,255,0.34)';
+  let label = 'SETUP';
+
+  if (configured && state === CONNECTION_STATES.LIVE) {
+    color = 'rgba(255,255,255,0.55)';
+    label = 'LIVE';
+  } else if (configured && state === CONNECTION_STATES.AUTH) {
+    color = 'rgba(240,194,143,0.78)';
+    label = 'PAIR';
+  } else if (configured && state === CONNECTION_STATES.WAITING) {
+    color = 'rgba(255,214,143,0.72)';
+    label = 'WAITING';
+  } else if (configured && state === CONNECTION_STATES.RETRYING) {
+    color = 'rgba(255,255,255,0.42)';
+    label = 'RETRY';
+  }
 
   useEffect(() => {
     opacity.setValue(1);
@@ -318,7 +304,7 @@ export function ConnectionDot({ connected, configured }) {
       Animated.timing(opacity, { toValue: 0.15, duration: 1200, useNativeDriver: true }).start();
     }, 2600);
     return () => clearTimeout(timer);
-  }, [connected, configured, opacity]);
+  }, [configured, opacity, state]);
 
   return (
     <Animated.View style={[status.wrap, { opacity }]}>

@@ -156,6 +156,7 @@ The relay prints:
 
 - available IPs
 - the preferred pairing host
+- a persistent pairing token
 - a pairing QR code
 - a health URL like `http://<host>:8085/health`
 
@@ -163,9 +164,9 @@ The relay prints:
 
 - Install the built APK on the phone
 - Long-press the top-right status label
-- Scan the QR code or enter the host manually
+- Scan the QR code or enter the host and pairing token manually
 - Tap `Test relay`
-- Save the relay once it succeeds
+- Save the pairing once it succeeds
 
 ### 5. Optional remote access with Tailscale
 
@@ -229,4 +230,3 @@ powershell -ExecutionPolicy Bypass -File .\relay-server\Disable-ClocifyRelayAuto
 - Improve album-art-based glow fidelity even further
 - Add iOS support if the transport and display model make sense there
 - Package the relay into an easier desktop launcher
-

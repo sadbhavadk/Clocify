@@ -31,6 +31,7 @@ mobile-app/android/app/debug.keystore
 relay-server/relay.log
 relay-server/relay-error.log
 relay-server/relay.pid
+relay-server/relay-token.txt
 
 # Environment / secrets
 .env
@@ -45,4 +46,3 @@ GoogleService-Info.plist
 # EAS / credentials
 credentials.json
 mobile-app/credentials.json
-

@@ -2,10 +2,16 @@
   "name": "ambient-display",
   "version": "3.0.0",
   "main": "node_modules/expo/AppEntry.js",
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
     "start": "expo start",
     "android": "expo run:android",
-    "ios": "expo run:ios"
+    "ios": "expo run:ios",
+    "lint": "node ./scripts/check-syntax.cjs",
+    "test": "node --test ./scripts/*.test.cjs",
+    "check": "npm run lint && npm run test"
   },
   "dependencies": {
     "@expo-google-fonts/montserrat": "^0.4.2",
