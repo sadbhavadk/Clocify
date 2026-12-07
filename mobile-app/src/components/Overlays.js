@@ -73,36 +73,13 @@ function pickTint(track) {
   return hslToHex(hue, 72, 34);
 }
 
-function shiftTint(hex, hueShift, lightness) {
-  const rgb = hexToRgb(hex);
-  if (!rgb) return FALLBACK_TINT;
-
-  const max = Math.max(rgb.r, rgb.g, rgb.b) / 255;
-  const min = Math.min(rgb.r, rgb.g, rgb.b) / 255;
-  const delta = max - min;
-  let hue = 0;
-
-  if (delta) {
-    if (max === rgb.r / 255) hue = 60 * (((rgb.g - rgb.b) / 255 / delta) % 6);
-    else if (max === rgb.g / 255) hue = 60 * (((rgb.b - rgb.r) / 255 / delta) + 2);
-    else hue = 60 * (((rgb.r - rgb.g) / 255 / delta) + 4);
-  }
-
-  if (hue < 0) hue += 360;
-  const saturation = max === 0 ? 0 : (delta / (1 - Math.abs(2 * ((max + min) / 2) - 1))) * 100;
-  return hslToHex((hue + hueShift + 360) % 360, Math.min(78, saturation || 54), lightness);
-}
-
 export function DynamicBackground({ track, children }) {
   const tint = useMemo(
     () => pickTint(track),
     [track?.accentColor, track?.albumArt, track?.trackId, track?.title, track?.artist]
   );
-  const secondaryTint = useMemo(() => shiftTint(tint, 26, 28), [tint]);
-  const tertiaryTint = useMemo(() => shiftTint(tint, -24, 22), [tint]);
   const glowOpacity = useRef(new Animated.Value(0.76)).current;
   const glowScale = useRef(new Animated.Value(0.98)).current;
-  const mainArtOpacity = useRef(new Animated.Value(track?.albumArt ? 0.34 : 0)).current;
 
   useEffect(() => {
     Animated.sequence([
@@ -115,59 +92,10 @@ export function DynamicBackground({ track, children }) {
     ]).start();
   }, [glowOpacity, glowScale, tint]);
 
-  useEffect(() => {
-    Animated.timing(mainArtOpacity, {
-      toValue: track?.albumArt ? 0.34 : 0,
-      duration: 380,
-      useNativeDriver: true,
-    }).start();
-  }, [mainArtOpacity, track?.albumArt]);
-
   return (
     <View style={styles.root}>
-      <View style={styles.base} />
-      {track?.albumArt ? (
-        <Animated.Image
-          source={{ uri: track.albumArt }}
-          resizeMode="cover"
-          blurRadius={120}
-          style={[styles.artGradient, { opacity: mainArtOpacity }]}
-        />
-      ) : null}
-      <Animated.View
-        style={[
-          styles.gradientWash,
-          {
-            backgroundColor: rgba(tint, track?.albumArt ? 0.2 : 0.16),
-            opacity: glowOpacity,
-            transform: [{ scale: glowScale }],
-          },
-        ]}
-      />
-      <Animated.View
-        style={[
-          styles.gradientWashSecondary,
-          {
-            backgroundColor: rgba(secondaryTint, track?.albumArt ? 0.16 : 0.2),
-            opacity: glowOpacity,
-            transform: [{ scale: glowScale }],
-          },
-        ]}
-      />
-      <Animated.View
-        style={[
-          styles.gradientWashTertiary,
-          {
-            backgroundColor: rgba(tertiaryTint, track?.albumArt ? 0.14 : 0.18),
-            opacity: glowOpacity,
-            transform: [{ scale: glowScale }],
-          },
-        ]}
-      />
-      <View style={[styles.globalVeil, { backgroundColor: rgba('#030303', 0.36) }]} />
-      <View style={styles.topShade} />
-      <View style={styles.bottomShade} />
-      <View style={styles.edgeVignette} />
+      <Animated.View style={[styles.base, { backgroundColor: rgba(tint, 0.42), opacity: glowOpacity, transform: [{ scale: glowScale }] }]} />
+      <View style={styles.globalVeil} />
       <View style={styles.content}>{children}</View>
     </View>
   );
@@ -182,55 +110,9 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     backgroundColor: '#010101',
   },
-  artGradient: {
-    position: 'absolute',
-    ...StyleSheet.absoluteFillObject,
-    transform: [{ scale: 1.35 }],
-  },
-  gradientWash: {
-    position: 'absolute',
-    ...StyleSheet.absoluteFillObject,
-    transform: [{ scale: 1.12 }],
-  },
-  gradientWashSecondary: {
-    position: 'absolute',
-    top: '-15%',
-    right: '-20%',
-    width: '95%',
-    height: '125%',
-    borderRadius: 999,
-  },
-  gradientWashTertiary: {
-    position: 'absolute',
-    bottom: '-18%',
-    left: '-24%',
-    width: '96%',
-    height: '112%',
-    borderRadius: 999,
-  },
   globalVeil: {
     ...StyleSheet.absoluteFillObject,
-  },
-  topShade: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: '12%',
-    backgroundColor: 'rgba(0,0,0,0.66)',
-  },
-  bottomShade: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: '14%',
-    backgroundColor: 'rgba(0,0,0,0.84)',
-  },
-  edgeVignette: {
-    ...StyleSheet.absoluteFillObject,
-    borderWidth: 64,
-    borderColor: 'rgba(0,0,0,0.5)',
+    backgroundColor: 'rgba(3,3,3,0.56)',
   },
   content: {
     ...StyleSheet.absoluteFillObject,
